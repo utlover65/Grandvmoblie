@@ -89,7 +89,7 @@ class TorrentDownloadService : Service() {
             session.start()
 
             session.download(
-                "magnet:?xt=urn:btih:60a2d95f23154e4f7c75a965307133c24d9c7178\BuildConfigValues.ASSET_MAGNETdn=GrandV-assets",
+                "magnet:?xt=urn:btih:60a2d95f23154e4f7c75a965307133c24d9c7178&dn=GrandV-assets",
                 root,
                 torrent_flags_t()
             )
