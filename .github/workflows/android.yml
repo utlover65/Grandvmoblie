@@ -1,0 +1,75 @@
+name: Android APK
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve current Cloudflare cloudflared source tag
+        id: cloudflared-version
+        run: |
+          TAG="$(curl -fsSL https://api.github.com/repos/cloudflare/cloudflared/releases/latest | jq -r .tag_name)"
+          test -n "$TAG" && test "$TAG" != "null"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Building cloudflared $TAG for Android ARM64"
+
+      - name: Checkout Cloudflare cloudflared source
+        uses: actions/checkout@v4
+        with:
+          repository: cloudflare/cloudflared
+          ref: ${{ steps.cloudflared-version.outputs.tag }}
+          path: vendor/cloudflared
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: vendor/cloudflared/go.mod
+          cache-dependency-path: vendor/cloudflared/go.sum
+
+      - name: Build cloudflared for Android ARM64
+        env:
+          CLOUDFLARED_SOURCE_DIR: vendor/cloudflared
+          ANDROID_NDK_VERSION: "27.2.12479018"
+        run: bash scripts/build-cloudflared-android.sh
+
+      - name: Verify bundled native executable
+        run: |
+          test -s app/src/main/jniLibs/arm64-v8a/libcloudflared.so
+          file app/src/main/jniLibs/arm64-v8a/libcloudflared.so
+          mkdir -p app/src/main/assets/licenses
+          cp vendor/cloudflared/LICENSE app/src/main/assets/licenses/cloudflared-APACHE-2.0.txt
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Run unit tests, lint, and build APK
+        run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GrandV-Android-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
