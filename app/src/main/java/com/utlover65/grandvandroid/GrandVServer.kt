@@ -340,7 +340,7 @@ class GrandVServer(
                     settings.port = requestedPort
                     try {
                         GrandVConfig.save(context, settings)
-                        engine = replacement
+                        this@GrandVServer.engine = replacement
                     } catch (e: Exception) {
                         settings.port = oldPort
                         runCatching { replacement.stop(250, 750) }
