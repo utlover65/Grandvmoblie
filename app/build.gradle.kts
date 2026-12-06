@@ -21,24 +21,22 @@ android {
     }
 
     packaging {
-        resources.excludes += setOf(
-            "META-INF/AL2.0",
-            "META-INF/LGPL2.1"
-        )
+        resources.excludes += setOf("META-INF/AL2.0", "META-INF/LGPL2.1")
         jniLibs.useLegacyPackaging = true
     }
 }
 
 kotlin {
     compilerOptions {
-        jvmTarget.set(
-            org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
-        )
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
 dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation("org.libtorrent4j:libtorrent4j:2.1.0-39")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39")
+
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("io.ktor:ktor-server-core-jvm:3.6.2")
     implementation("io.ktor:ktor-server-cio-jvm:3.6.2")
@@ -47,5 +45,6 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk18on:1.82")
     implementation("com.google.zxing:core:3.5.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
     testImplementation("junit:junit:4.13.2")
 }

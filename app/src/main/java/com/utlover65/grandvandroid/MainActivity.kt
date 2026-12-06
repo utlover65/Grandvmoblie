@@ -53,9 +53,15 @@ class MainActivity : Activity() {
     private var waitForTunnelUrl = false
     private val chooseAssets = 4101
     private val chooseTlsStore = 4102
+    private val chooseTorrentDestination = 4103
 
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == TorrentDownloadService.ACTION_STATUS) {
+                val message = intent.getStringExtra("status") ?: "Torrent status unavailable"
+                status.text = "Status: $message"
+                return
+            }
             if (intent?.action == GameHostService.ACTION_STATUS) {
                 val message = intent.getStringExtra("status") ?: GrandVRuntime.status
                 status.text = message
@@ -93,7 +99,10 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (!statusReceiverRegistered) {
-            val filter = IntentFilter(GameHostService.ACTION_STATUS)
+            val filter = IntentFilter().apply {
+                addAction(GameHostService.ACTION_STATUS)
+                addAction(TorrentDownloadService.ACTION_STATUS)
+            }
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             else registerStatusReceiverLegacy(filter)
             statusReceiverRegistered = true
@@ -273,13 +282,31 @@ class MainActivity : Activity() {
     }
 
     private fun openTorrent() {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfigValues.ASSET_MAGNET))
-            startActivity(Intent.createChooser(intent, "Open GrandV game asset torrent"))
-            setStatus("Sent the official GrandV-assets magnet link to Android")
-        } catch (_: Exception) {
-            setStatus("No installed Android app accepted the magnet URI")
-            Toast.makeText(this, "Install a torrent app that handles magnet links, then retry.", Toast.LENGTH_LONG).show()
+            startActivityForResult(pick, chooseTorrentDestination)
+        } catch (e: Exception) {
+            setStatus("Could not open download destination picker: ${e.message}")
+        }
+    }
+
+    private fun startBuiltInTorrent(destination: Uri) {
+        val intent = Intent(this, TorrentDownloadService::class.java).apply {
+            action = TorrentDownloadService.ACTION_START
+            putExtra(TorrentDownloadService.EXTRA_TREE_URI, destination.toString())
+        }
+
+        try {
+            androidx.core.content.ContextCompat.startForegroundService(this, intent)
+            setStatus("Starting built-in GrandV-assets torrent downloader…")
+        } catch (e: Exception) {
+            setStatus("Could not start torrent downloader: ${e.message}")
         }
     }
 
@@ -309,6 +336,22 @@ class MainActivity : Activity() {
             data?.data?.let { promptForTlsPassword(it) }
             return
         }
+        if (requestCode == chooseTorrentDestination && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            val flags = data.flags and (
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+            try {
+                contentResolver.takePersistableUriPermission(uri, flags)
+            } catch (e: Exception) {
+                setStatus("Could not retain destination folder permission: ${e.message}")
+                return
+            }
+            startBuiltInTorrent(uri)
+            return
+        }
+
         if (requestCode == chooseAssets && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
