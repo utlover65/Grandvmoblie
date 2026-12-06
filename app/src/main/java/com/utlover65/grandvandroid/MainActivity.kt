@@ -1,5 +1,7 @@
 package com.utlover65.grandvandroid
 
+import android.annotation.SuppressLint
+
 import android.Manifest
 import android.app.Activity
 import android.content.BroadcastReceiver
@@ -299,6 +301,7 @@ class MainActivity : Activity() {
             root.findFile("playgta5-offline")?.let(::candidateHasEntry) == true
     }
 
+    @SuppressLint("WrongConstant")
     @Deprecated("Android framework callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
