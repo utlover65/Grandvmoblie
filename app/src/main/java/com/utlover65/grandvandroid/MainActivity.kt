@@ -377,7 +377,7 @@ class MainActivity : Activity() {
                         } ?: error("Could not read selected certificate file")
                         val store = java.security.KeyStore.getInstance("PKCS12")
                         store.load(bytes.inputStream(), pass.toCharArray())
-                        val alias = store.aliases().toList().firstOrNull { store.isKeyEntry(it) }
+                        val alias = java.util.Collections.list(store.aliases()).firstOrNull { store.isKeyEntry(it) }
                             ?: error("PKCS#12 file contains no private-key entry")
                         val cert = store.getCertificate(alias) as? java.security.cert.X509Certificate
                             ?: error("PKCS#12 entry does not contain an X.509 certificate")

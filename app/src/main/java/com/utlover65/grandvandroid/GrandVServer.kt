@@ -12,12 +12,11 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.application.ApplicationCall
-import io.ktor.server.engine.ApplicationEngine
+import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.engine.sslConnector
 import io.ktor.server.cio.CIO
 import io.ktor.server.request.receiveStream
-import io.ktor.server.request.origin
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondOutputStream
 import io.ktor.server.response.respondText
@@ -66,9 +65,9 @@ class GrandVServer(
         val audience: String
     )
     private lateinit var assets: AssetTree
-    private var engine: ApplicationEngine? = null
+    private var engine: EmbeddedServer<*, *>? = null
     private var directTls: DirectTlsMaterial? = null
-    private var helperEngine: ApplicationEngine? = null
+    private var helperEngine: EmbeddedServer<*, *>? = null
     private var advertiser: LanDiscovery.Advertiser? = null
     private var tls: LanTls.Material? = null
     private val token = GrandVConfig.randomCode()
@@ -110,16 +109,16 @@ class GrandVServer(
                 helperEngine = embeddedServer(CIO, host = bindHost, port = settings.port + 1) {
                     routing {
                         get("/__lan/certificate.cer") {
-                            if (!isPrivateAddress(call.request.origin.remoteHost)) return@get call.respond(HttpStatusCode.Forbidden)
+                            if (!isPrivateAddress(call.request.local.remoteHost)) return@get call.respond(HttpStatusCode.Forbidden)
                             call.respondBytes(material.rootCertificate, ContentType.parse("application/pkix-cert"))
                         }
                         get("/__lan/certificate-info") {
-                            if (!isPrivateAddress(call.request.origin.remoteHost)) return@get call.respond(HttpStatusCode.Forbidden)
+                            if (!isPrivateAddress(call.request.local.remoteHost)) return@get call.respond(HttpStatusCode.Forbidden)
                             call.respondText(JSONObject().put("url", "/__lan/certificate.cer").put("sha256", material.fingerprint).toString(), ContentType.Application.Json)
                         }
                         get("/{path...}") {
-                            if (!isPrivateAddress(call.request.origin.remoteHost)) return@get call.respond(HttpStatusCode.Forbidden)
-                            call.respondRedirect(URLBuilder("https://${call.request.origin.remoteHost}:${settings.port}/launcher.html").build(), false)
+                            if (!isPrivateAddress(call.request.local.remoteHost)) return@get call.respond(HttpStatusCode.Forbidden)
+                            call.respondRedirect(URLBuilder("https://${call.request.local.remoteHost}:${settings.port}/launcher.html").build(), false)
                         }
                     }
                 }.also { it.start(wait = false) }
@@ -149,8 +148,8 @@ class GrandVServer(
             Started(localUrl, share, code, tls?.fingerprint ?: "", tls?.rootCertificate, settings.audience)
         } catch (failure: Throwable) {
             advertiser?.stop(); advertiser = null
-            runCatching { helperEngine?.stop(250, 750, java.util.concurrent.TimeUnit.MILLISECONDS) }; helperEngine = null
-            runCatching { engine?.stop(250, 750, java.util.concurrent.TimeUnit.MILLISECONDS) }; engine = null
+            runCatching { helperEngine?.stop(250, 750) }; helperEngine = null
+            runCatching { engine?.stop(250, 750) }; engine = null
             directTls = null
             tls = null
             relay = null
@@ -233,8 +232,8 @@ class GrandVServer(
     fun stop() {
         if (stopFlag.getAndSet(1) != 0) return
         advertiser?.stop(); advertiser = null
-        runCatching { helperEngine?.stop(500, 1500, java.util.concurrent.TimeUnit.MILLISECONDS) }; helperEngine = null
-        runCatching { engine?.stop(500, 1500, java.util.concurrent.TimeUnit.MILLISECONDS) }; engine = null
+        runCatching { helperEngine?.stop(500, 1500) }; helperEngine = null
+        runCatching { engine?.stop(500, 1500) }; engine = null
         directTls = null
         GrandVDiagnostics.record("Server", "Stopped")
     }
@@ -252,7 +251,7 @@ class GrandVServer(
             call.response.headers.append("Cross-Origin-Resource-Policy", "same-origin")
             call.response.headers.append("Accept-Ranges", "bytes")
 
-            val peerIp = call.request.origin.remoteHost
+            val peerIp = call.request.local.remoteHost
             if (settings.audience == "lan" && !isPrivateAddress(peerIp)) {
                 call.respond(HttpStatusCode.Forbidden, "LAN mode accepts private peers only")
                 finish()
@@ -277,13 +276,13 @@ class GrandVServer(
         }
         routing {
             get("/__lan/certificate.cer") {
-                if (!isPrivateAddress(call.request.origin.remoteHost)) return@get call.respond(HttpStatusCode.Forbidden)
+                if (!isPrivateAddress(call.request.local.remoteHost)) return@get call.respond(HttpStatusCode.Forbidden)
                 val cert = tls?.rootCertificate ?: return@get call.respond(HttpStatusCode.NotFound)
                 call.response.headers.append(HttpHeaders.ContentDisposition, "attachment; filename=\"lan-root-ca.cer\"")
                 call.respondBytes(cert, ContentType.parse("application/pkix-cert"))
             }
             get("/__lan/certificate-info") {
-                if (!isPrivateAddress(call.request.origin.remoteHost)) return@get call.respond(HttpStatusCode.Forbidden)
+                if (!isPrivateAddress(call.request.local.remoteHost)) return@get call.respond(HttpStatusCode.Forbidden)
                 val material = tls ?: return@get call.respond(HttpStatusCode.NotFound)
                 call.respondText(JSONObject().put("url", "/__lan/certificate.cer").put("sha256", material.fingerprint).toString(), ContentType.Application.Json)
             }
@@ -311,7 +310,7 @@ class GrandVServer(
             put("/userdata/{profile}/{encoded}") { call.serveUserdataPut() }
             delete("/userdata/{profile}/{encoded}") { call.serveUserdataDelete() }
             post("/__local/port") {
-                if (settings.audience != "device" || call.request.origin.remoteHost != "127.0.0.1" && call.request.origin.remoteHost != "::1") {
+                if (settings.audience != "device" || call.request.local.remoteHost != "127.0.0.1" && call.request.local.remoteHost != "::1") {
                     return@post call.respond(HttpStatusCode.NotFound)
                 }
                 val host = call.request.headers[HttpHeaders.Host] ?: ""
@@ -344,7 +343,7 @@ class GrandVServer(
                         engine = replacement
                     } catch (e: Exception) {
                         settings.port = oldPort
-                        runCatching { replacement.stop(250, 750, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                        runCatching { replacement.stop(250, 750) }
                         return@post call.respondText("Could not save new port: ${e.message}", status = HttpStatusCode.InternalServerError)
                     }
                     val nextUrl = "http://localhost:${settings.port}/launcher.html#local-launch=$token"
@@ -352,7 +351,7 @@ class GrandVServer(
                     // The existing connection must be allowed to send its redirect payload first.
                     kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                         delay(1200)
-                        runCatching { priorEngine.stop(500, 1500, java.util.concurrent.TimeUnit.MILLISECONDS) }
+                        runCatching { priorEngine.stop(500, 1500) }
                         GrandVDiagnostics.record("Server", "Local listener moved from port $oldPort to $requestedPort")
                     }
                 }
@@ -372,7 +371,7 @@ class GrandVServer(
                     close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "WebSocket origin does not match game website")); return@webSocket
                 }
                 val relaySession = this
-                val clientIp = call.request.origin.remoteHost
+                val clientIp = call.request.local.remoteHost
                 val refresher = kotlinx.coroutines.CoroutineScope(coroutineContext).launch {
                     while (true) {
                         delay(30_000)
@@ -386,10 +385,10 @@ class GrandVServer(
                 try { activeRelay.handle(relaySession, expected) }
                 finally { refresher.cancel() }
             }
-            get("/") { serveAsset("") }
-            head("/") { serveAsset("") }
-            get("/{path...}") { serveAsset(call.parameters.getAll("path")?.joinToString("/") ?: "") }
-            head("/{path...}") { serveAsset(call.parameters.getAll("path")?.joinToString("/") ?: "") }
+            get("/") { call.serveAsset("") }
+            head("/") { call.serveAsset("", true) }
+            get("/{path...}") { call.serveAsset(call.parameters.getAll("path")?.joinToString("/") ?: "") }
+            head("/{path...}") { call.serveAsset(call.parameters.getAll("path")?.joinToString("/") ?: "", true) }
         }
     }
 
@@ -455,12 +454,12 @@ class GrandVServer(
         } catch (e: Exception) { respondText(e.message ?: "Delete rejected", status = HttpStatusCode.BadRequest) }
     }
 
-    private suspend fun ApplicationCall.serveAsset(requested: String) {
-        serveAssetInternal(requested)
+    private suspend fun ApplicationCall.serveAsset(requested: String, headOnly: Boolean = false) {
+        serveAssetInternal(requested, headOnly)
     }
 
-    private suspend fun ApplicationCall.serveAssetInternal(requested: String) {
-        val ip = request.origin.remoteHost
+    private suspend fun ApplicationCall.serveAssetInternal(requested: String, headOnly: Boolean) {
+        val ip = request.local.remoteHost
         val decoded = Uri.decode(requested.substringBefore('?')).trimStart('/')
         val pathParts = decoded.split('/').dropLastWhile { it.isEmpty() }
         if (decoded.contains('\\') || decoded.contains('\u0000') || pathParts.any { it == ".." || it == "." || it.isEmpty() })
@@ -481,7 +480,7 @@ class GrandVServer(
         val status = if (parsed == null) HttpStatusCode.OK else HttpStatusCode.PartialContent
         if (parsed != null) response.headers.append(HttpHeaders.ContentRange, "bytes $start-${start + length - 1}/$size")
         val mime = mimeFor(target.name ?: relative)
-        if (request.httpMethod == HttpMethod.Head) {
+        if (headOnly) {
             respondOutputStream(contentType = ContentType.parse(mime), status = status, contentLength = length) { }
             return
         }
